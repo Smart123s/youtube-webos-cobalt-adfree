@@ -1,0 +1,77 @@
+name: Update Official Icon IPKs (GitHub Pages)
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Force rebuild & deploy even if upstream tags have not changed
+        type: boolean
+        default: true
+  push:
+    branches:
+      - official-icon
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.build.outputs.changed }}
+      stable_tag: ${{ steps.build.outputs.stable_tag }}
+      beta_tag: ${{ steps.build.outputs.beta_tag }}
+    steps:
+      - name: Checkout official-icon branch
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check upstream releases and repack IPKs
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          force_flag=""
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.force }}" == "true" ]]; then
+            force_flag="--force"
+          fi
+          python3 scripts/build_pages.py build-site \
+            --upstream RF1705/youtube-webos-cobalt-adfree \
+            --pages-url "${{ steps.pages.outputs.base_url }}" \
+            --assets assets \
+            --out _site \
+            $force_flag
+
+      - name: Upload Pages artifact
+        if: steps.build.outputs.changed == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
